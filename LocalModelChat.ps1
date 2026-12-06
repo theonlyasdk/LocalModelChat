@@ -4,7 +4,23 @@ $data = Join-Path $env:APPDATA 'Atomic Chat\data'
 $modelRoot = Join-Path $data 'llamacpp\models'
 $gemmaPath = Join-Path $modelRoot 'AtomicChat\gemma-4-26B-A4B-it-Q4_K_M\model.gguf'
 $cliPath = Join-Path $env:APPDATA 'npm\node_modules\@opencode\cli\bin\opencode.exe'
-$folder = Join-Path $env:LOCALAPPDATA 'Gemma OpenCode'
+$folder = Join-Path (Join-Path $env:LOCALAPPDATA 'ASDK') 'Local Model Chat'
+$legacyFolder = Join-Path $env:LOCALAPPDATA 'Gemma OpenCode'
+if (Test-Path -LiteralPath $legacyFolder) {
+    # One-time migration from the old data location. Failures never block startup.
+    try {
+        [void][IO.Directory]::CreateDirectory($folder)
+        foreach ($entry in Get-ChildItem -LiteralPath $legacyFolder -Force) {
+            $destination = Join-Path $folder $entry.Name
+            if (-not (Test-Path -LiteralPath $destination)) {
+                Move-Item -LiteralPath $entry.FullName -Destination $destination
+            }
+        }
+        if (-not (Get-ChildItem -LiteralPath $legacyFolder -Force)) {
+            Remove-Item -LiteralPath $legacyFolder -Force
+        }
+    } catch {}
+}
 $workspace = Join-Path $folder 'Workspace'
 . (Join-Path $PSScriptRoot 'src/SettingsStore.ps1')
 . (Join-Path $PSScriptRoot 'src/Server.ps1')
