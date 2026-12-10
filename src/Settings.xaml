@@ -290,13 +290,28 @@
                     <StackPanel>
                         <TextBlock Text="Model library" Style="{StaticResource SettingLabel}"/>
                         <TextBox x:Name="ModelsPath" IsReadOnly="True" Height="34" AutomationProperties.Name="Model library path"/>
-                        <Button x:Name="SettingsModelsFolder" Content="Open model library" Style="{StaticResource SettingAction}" Width="136" HorizontalAlignment="Left" Margin="0,6,0,12"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,12">
+                            <Button x:Name="SettingsModelsFolder" Content="Open model library" Style="{StaticResource SettingAction}" Width="136" AutomationProperties.Name="Open model library"/>
+                            <Button x:Name="SettingsChooseModels" Content="Change..." Style="{StaticResource SettingAction}" Width="86" Margin="8,0,0,0" AutomationProperties.Name="Change model library folder"
+                                    ToolTip="Choose the folder that holds your GGUF models. Save to apply it to the launcher."/>
+                        </StackPanel>
                         <TextBlock Text="Settings and saved conversations" Style="{StaticResource SettingLabel}"/>
                         <TextBox x:Name="AppDataPath" IsReadOnly="True" Height="34" AutomationProperties.Name="App data path"/>
                         <Button x:Name="SettingsDataFolder" Content="Open app data" Style="{StaticResource SettingAction}" Width="136" HorizontalAlignment="Left" Margin="0,6,0,12"/>
                         <TextBlock Text="Managed llama.cpp builds" Style="{StaticResource SettingLabel}"/>
                         <TextBox x:Name="RuntimeFolderPath" IsReadOnly="True" Height="34" AutomationProperties.Name="Managed runtime path"/>
-                        <Button x:Name="SettingsRuntimeFolder" Content="Open runtimes" Style="{StaticResource SettingAction}" Width="136" HorizontalAlignment="Left" Margin="0,6,0,0"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,12">
+                            <Button x:Name="SettingsRuntimeFolder" Content="Open runtimes" Style="{StaticResource SettingAction}" Width="136" AutomationProperties.Name="Open runtimes"/>
+                            <Button x:Name="SettingsAppLog" Content="Open app log" Style="{StaticResource SettingAction}" Width="104" Margin="8,0,0,0" AutomationProperties.Name="Open application log"
+                                    ToolTip="Open app.log with startup, download, and server errors."/>
+                        </StackPanel>
+                        <TextBlock Text="Backup" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Button x:Name="ExportSettings" Content="Back up settings and chats" Style="{StaticResource SettingAction}" Width="190" AutomationProperties.Name="Back up settings and chats"/>
+                            <Button x:Name="RestoreSettings" Content="Restore backup" Style="{StaticResource SettingAction}" Width="120" Margin="8,0,0,0" AutomationProperties.Name="Restore settings and chats"/>
+                        </StackPanel>
+                        <TextBlock Text="The backup is a zip with Settings.json and Chats.json. API keys inside stay encrypted for this Windows account."
+                                   Foreground="#ACB9CA" TextWrapping="Wrap"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

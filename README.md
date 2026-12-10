@@ -1,8 +1,8 @@
 # Local Model Chat
 
-A Windows launcher for your local GGUF models: download models, run them with
-[llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, and open
-them in OpenCode or the built-in chat.
+A Windows launcher for local GGUF models. Download a model, run it with
+[llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, and open it
+in OpenCode or the built-in chat.
 
 ![Local Model Chat launcher](assets/launcher.png)
 *Launcher*
@@ -10,35 +10,199 @@ them in OpenCode or the built-in chat.
 ![Local Model Chat chat](assets/chat.png)
 *Chat*
 
+## What it does
+
+- Lists every GGUF model in your model library and reads its name, context
+  size, and quantization from the file metadata.
+- Installs and updates a managed llama.cpp runtime, or uses an executable you
+  already have.
+- Starts an OpenAI-compatible API at `http://127.0.0.1:<port>/v1` and copies
+  the base URL with one click.
+- Opens OpenCode with a generated provider configuration, or chats in the
+  built-in client.
+- Downloads GGUF models from Hugging Face with a live size and memory estimate.
+- Keeps settings, saved conversations, and an application log in one folder.
+- Can back up settings and chats to a zip and restore them later.
+- Optionally exposes the API to other devices on the local network, behind an
+  explicit confirmation.
+
+## Requirements
+
+- Windows 10 or 11.
+- Windows PowerShell 5.1, the `powershell.exe` that ships with Windows. The UI
+  is WPF and does not run on PowerShell 7.
+- A `llama-server.exe`. Settings can install a managed build, or you can point
+  the app at an existing executable.
+- The OpenCode CLI for the OpenCode button. Install it and make sure
+  `opencode` is on `PATH`, or set `LOCALMODELCHAT_OPENCODE_CLI` to the full
+  path of `opencode.exe`.
+- At least one GGUF model. Use an existing library, browse to a file, or
+  download one in the app.
+
+There is nothing to restore or compile. The app is plain PowerShell and XAML.
+
 ## Run
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\LocalModelChat.ps1
 ```
 
-Pick a model, then **Start Model and OpenCode**, **Start Server Only**, or
-**Open Chat**. The server exposes an OpenAI-compatible API at
-`http://127.0.0.1:<port>/v1` (copyable from the launcher).
+Pick a model, then choose one of:
 
-Headless smoke test (expects a tuned Gemma model and the OpenCode CLI):
+- **Start Model and OpenCode** loads the model and opens OpenCode when the
+  server is ready.
+- **Start Server Only** starts llama-server and leaves the client closed.
+- **Open Chat** opens the built-in chat.
+
+The local API URL, model ID, and API key are shown under **llama.cpp server
+details**. The key is required by clients that call the API.
+
+### Headless check
 
 ```powershell
 .\LocalModelChat.ps1 -Check
 ```
 
-## Requirements
+This starts a server, waits for readiness, sends one OpenCode request, and stops
+the server. Use it to verify a runtime and model installation.
 
-- Windows with Windows PowerShell (WPF UI)
-- A `llama-server.exe` — Settings can install one, or point it at an existing
-  executable
-- The OpenCode CLI, for the OpenCode launch button
-- GGUF models in `%APPDATA%\Atomic Chat\data\llamacpp\models` (the launcher
-  reuses Atomic Chat's model library and installed llama.cpp runtime), or pick
-  any `.gguf` with **Browse** / download one with **Download**
+```powershell
+.\LocalModelChat.ps1 -Check -SkipClient -ModelPath C:\models\model.gguf
+```
 
-No installation or dependencies to restore — it's plain PowerShell + XAML.
+- `-SkipClient` skips the OpenCode request.
+- `-ModelPath` chooses the model for the check. Without it, the app uses
+  `LOCALMODELCHAT_CHECK_MODEL`, then the configured tuned model.
+
+Print the version:
+
+```powershell
+.\LocalModelChat.ps1 -Version
+```
+
+## Model library
+
+By default, models come from:
+
+```
+%APPDATA%\Atomic Chat\data\llamacpp\models
+```
+
+That is the library used by Atomic Chat, so an existing installation works
+without moving files. To use another folder:
+
+1. Open **Settings**.
+2. Under **Model library**, choose **Change...**.
+3. Pick the folder and save.
+
+The folder is stored as `ModelRoot` in `Settings.json`. For a temporary
+override, set `LOCALMODELCHAT_MODEL_ROOT` before starting the app. The
+environment variable wins over the saved setting.
+
+Split models are supported. Choose the first shard named like
+`model-00001-of-00004.gguf`; the launcher checks that every shard exists.
+`mmproj` files are picked up automatically as vision projectors and are not
+listed as chat models.
+
+The tuned Gemma model path can also be overridden with `TunedModelPath` in
+`Settings.json`.
+
+## Settings
+
+The Settings window covers:
+
+- Runtime source: automatic detection, a managed llama.cpp build, or a custom
+  executable.
+- Runtime device: automatic or CPU only.
+- Chat provider: the local server or a configured remote provider.
+- Reply length, temperature, title generation, token fade, chat auto-start, and
+  the send shortcut.
+- Default context, CPU threads, prompt batch size, parallel slots, and VRAM
+  headroom.
+- Thinking animation style.
+- Model library, app data, and runtime folders.
+- Backup and restore.
+
+**Parallel slots** maps to `llama-server --parallel`. Each slot keeps its own
+context, so raising it costs memory. Leave it at 1 for a single chat, or use 2
+to 4 when several tools share the API.
+
+**API keys** are encrypted with Windows DPAPI for the current Windows account.
+Backups keep that encryption. A backup restored under a different Windows
+account will not reveal the original keys.
+
+## LAN access
+
+Enable **Allow access from other devices** under the server details. The app
+asks for confirmation before starting the server this way.
+
+llama-server then listens on every network interface, and the API is reachable
+by anything on the same network that has the API key. The connection is plain
+HTTP, with no TLS. Use this only on a trusted network.
+
+## Files
+
+| Path | Contents |
+| --- | --- |
+| `%APPDATA%\Atomic Chat\data\llamacpp\models` | Default GGUF model library |
+| `%LOCALAPPDATA%\ASDK\Local Model Chat\Settings.json` | Saved settings |
+| `%LOCALAPPDATA%\ASDK\Local Model Chat\Chats.json` | Saved conversations |
+| `%LOCALAPPDATA%\ASDK\Local Model Chat\app.log` | Startup, download, and server errors |
+| `%LOCALAPPDATA%\ASDK\Local Model Chat\Runtimes` | Managed llama.cpp builds |
+| `%LOCALAPPDATA%\ASDK\Local Model Chat\Workspace` | OpenCode working folder |
+
+**Settings > Open app log** opens `app.log` in Notepad. The log rotates to
+`app.log.1` when it reaches 1 MB.
+
+Data from the old `Gemma OpenCode` folder is migrated automatically on first
+start.
+
+## Troubleshooting
+
+**The model list is empty.** Check the model library path in Settings. The
+launcher scans recursively for `.gguf` files. For split models, the first shard
+must be present along with every other shard.
+
+**llama-server will not start.** Open **View server log** on the launcher, then
+check `app.log`. The server log shows the exact llama.cpp error, including
+missing runtime files and out-of-memory failures.
+
+**OpenCode is not found.** Install the CLI, confirm that `opencode --version`
+works in a new terminal, or set `LOCALMODELCHAT_OPENCODE_CLI` to the full path
+of `opencode.exe`.
+
+**Downloads fail.** Hugging Face rate limits and network errors are written to
+`app.log`. Retry the download; completed shards are reused.
+
+**A new setting is missing after an update.** Settings are merged with the
+defaults on load, so a new key appears with its default value. A corrupt
+`Settings.json` falls back to defaults and reports the issue in Settings.
+
+**The app does not start after a restore.** Restore only a backup created by
+this app. If needed, close the app, rename `Settings.json`, and start again to
+return to defaults.
+
+## Development
+
+The launcher is a single entry script plus files under `src`. XAML views live
+next to their PowerShell controllers.
+
+Run the dependency-free test suite:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-Tests.ps1
+```
+
+Run the analyzer with the repository settings:
+
+```powershell
+Install-Module PSScriptAnalyzer -Scope CurrentUser
+Invoke-ScriptAnalyzer -Path . -Recurse -Settings .\PSScriptAnalyzerSettings.psd1
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the project layout and review
+checklist. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-[MIT](LICENSE) © theonlyasdk
-
+[MIT](LICENSE) (c) theonlyasdk

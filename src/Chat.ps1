@@ -404,7 +404,7 @@ function Receive-LocalModelChatText($Job) {
     return $text.ToString()
 }
 
-function Refresh-LocalModelChatConversations([switch]$KeepHeader) {
+function Update-LocalModelChatConversations([switch]$KeepHeader) {
     $view = $script:chatLocalModelChat
     $view.Refreshing = $true
     try {
@@ -439,6 +439,7 @@ function Start-LocalModelChatTitle($Conversation, $Target) {
         Update-LocalModelChatTitleRing
     } catch {
         # The initial message remains the title if the model cannot generate one.
+        Write-LocalModelChatLog "Automatic title generation failed: $($_.Exception.Message)" 'Warning'
     }
 }
 
@@ -455,13 +456,14 @@ function Update-LocalModelChatTitle {
         $title = ($title -replace '^Title:\s*', '').Trim([char[]]' "`''*')
         if ($title) {
             $conversation.Title = $title.Substring(0, [Math]::Min($title.Length, 72))
-            Refresh-LocalModelChatConversations -KeepHeader
+            Update-LocalModelChatConversations -KeepHeader
             Start-LocalModelChatTitleReveal $conversation
         }
         $conversation.TitleMode = 'auto'
         try { Save-LocalModelChatChat } catch { $view.Feedback.Text = "Could not save chats. $($_.Exception.Message)" }
     } catch {
         # A failed title request leaves the conversation and its draft intact.
+        Write-LocalModelChatLog "Automatic title update failed: $($_.Exception.Message)" 'Warning'
     } finally {
         $job.Worker.Dispose()
         $job.Cancellation.Dispose()
@@ -492,7 +494,7 @@ function Confirm-LocalModelChatChatStartup($Owner, [string]$ModelName) {
     return @{ Start = $choice.Accepted; Remember = $choice.Remember; Choice = if ($choice.Accepted) { 'Always' } else { 'Never' } }
 }
 
-function Queue-LocalModelChatChatStartup {
+function Request-LocalModelChatChatStartup {
     $view = $script:chatLocalModelChat
     if (-not $picker.SelectedItem) {
         $view.Feedback.Text = 'Select or download a GGUF model in the main window first.'
@@ -548,7 +550,7 @@ function Send-LocalModelChatChat {
     if (-not $content) { return }
     $target = Get-LocalModelChatChatTarget
     if (-not $target) {
-        if ($script:localModelChatSettings.ChatServer -eq 'Local') { Queue-LocalModelChatChatStartup }
+        if ($script:localModelChatSettings.ChatServer -eq 'Local') { Request-LocalModelChatChatStartup }
         return
     }
     $conversation = $view.Current
@@ -659,7 +661,7 @@ function Edit-LocalModelChatConversation($Conversation) {
     if (-not $choice.Accepted) { return }
     $Conversation.Title = $choice.Text
     $Conversation | Add-Member -NotePropertyName TitleMode -NotePropertyValue 'manual' -Force
-    Refresh-LocalModelChatConversations
+    Update-LocalModelChatConversations
     Save-LocalModelChatChat
 }
 

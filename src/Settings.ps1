@@ -14,7 +14,9 @@ function Get-LocalModelChatProviderSamples {
                 }
             }
         }
-    } catch {}
+    } catch {
+        Write-LocalModelChatLog "Could not read provider samples: $($_.Exception.Message)" 'Warning'
+    }
     return $samples
 }
 
@@ -124,7 +126,7 @@ $localModelChatSettingsWorker = {
     }
 }
 
-function Apply-LocalModelChatLaunchDefaults([switch]$SkipLan) {
+function Set-LocalModelChatLaunchDefaults([switch]$SkipLan) {
     $window.FindName('ContextSize').Text = [string]$script:localModelChatSettings.DefaultContext
     $window.FindName('Threads').Text = [string]$script:localModelChatSettings.DefaultThreads
     $window.FindName('BatchSize').Text = [string]$script:localModelChatSettings.DefaultBatch
@@ -150,8 +152,8 @@ function Open-LocalModelChatSettings {
         'ServerUrl','ServerModel','ServerKey','ForgetKey','KeyHint','LoadModels','RemoteModels',
         'ReplyTokens','Temperature','AutoTitles','TokenFade','ChatAutoStart','SendShortcut','DefaultContext','DefaultThreads','DefaultBatch','DefaultHeadroom','DefaultLan',
         'ManagedModels','ManagedModelsEmpty','ManagedModelCount','ManageGetModels','ManageRefresh','ThinkingRandom','ThinkingPatterns',
-        'ModelsPath','AppDataPath','RuntimeFolderPath','SettingsModelsFolder','SettingsDataFolder','SettingsRuntimeFolder',
-        'SaveSettings','SettingsStatus') { $ui[$name] = $dialog.FindName($name) }
+        'ModelsPath','AppDataPath','RuntimeFolderPath','SettingsModelsFolder','SettingsChooseModels','SettingsDataFolder','SettingsRuntimeFolder','SettingsAppLog',
+        'ExportSettings','RestoreSettings','SaveSettings','SettingsStatus') { $ui[$name] = $dialog.FindName($name) }
     $sources = @('Auto', 'Managed', 'Custom')
     $cloudProviders = @('OpenAI', 'Gemini', 'NVIDIA NIM', 'OpenRouter', 'Groq', 'DeepSeek')
     $providers = @('Local', 'Ollama', 'LM Studio', 'vLLM', 'llama.cpp server', 'KoboldCpp', 'Jan', 'Lemonade', 'FastFlowLM', 'Foundry Local') + $cloudProviders + @('Custom')
@@ -212,11 +214,11 @@ function Open-LocalModelChatSettings {
     $ui.SettingsStatus.Text = $script:localModelChatSettingsIssue
     $detected = (Resolve-LocalModelChatRuntime 'Auto').Executable
     $samples = Get-LocalModelChatProviderSamples
-    $state = @{ Job = $null; Closing = $false; RuntimeMode = $null; CustomPath = $original.RuntimePath; ModelDiscovery = $null }
+    $state = @{ Job = $null; Closing = $false; RuntimeMode = $null; CustomPath = $original.RuntimePath; ModelDiscovery = $null; ModelRoot = $modelRoot }
     $poll = [Windows.Threading.DispatcherTimer]::new()
     $poll.Interval = [TimeSpan]::FromMilliseconds(180)
 
-    function Refresh-ManagedModels {
+    function Update-ManagedModels {
         $pathBefore = $ui.ManagedModels.SelectedItem.Path
         $rows = @(Get-LocalModelChatLibraryRows | Sort-Object Name)
         $ui.ManagedModels.ItemsSource = $rows
@@ -233,7 +235,7 @@ function Open-LocalModelChatSettings {
         $ui.RuntimePath.IsReadOnly = -not $custom
         $ui.RuntimePath.IsEnabled = $enabled
         $ui.BrowseRuntime.IsEnabled = $enabled -and $custom
-        foreach ($name in 'RuntimeSource','RuntimeDevice','ChatServer','ExternalFields','SaveSettings','ManagedModels','ManageRefresh') {
+        foreach ($name in 'RuntimeSource','RuntimeDevice','ChatServer','ExternalFields','SaveSettings','ManagedModels','ManageRefresh','SettingsChooseModels','ExportSettings','RestoreSettings') {
             $ui[$name].IsEnabled = $enabled
         }
         $ui.RuntimePackage.IsEnabled = $enabled -and $mode -ne 'Auto'
@@ -365,11 +367,11 @@ function Open-LocalModelChatSettings {
         if ($sender.Tag) { Start-Process -FilePath $sender.Tag }
     })
     $ui.ManageGetModels.Add_Click({
-        try { Show-ModelDownloadDialog $dialog; Refresh-ManagedModels }
+        try { Show-ModelDownloadDialog $dialog; Update-ManagedModels }
         catch { [void](Show-LocalModelChatDialog -Owner $dialog -Title 'Could not open downloader' -Message $_.Exception.Message -Kind Error) }
     })
     $ui.ManageRefresh.Add_Click({
-        try { Update-LocalModelChatLibrary; Refresh-ManagedModels; $ui.SettingsStatus.Text = 'Model library refreshed.' }
+        try { Update-LocalModelChatLibrary; Update-ManagedModels; $ui.SettingsStatus.Text = 'Model library refreshed.' }
         catch { [void](Show-LocalModelChatDialog -Owner $dialog -Title 'Could not refresh models' -Message $_.Exception.Message -Kind Error) }
     })
     $ui.ManagedModels.AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent, [Windows.RoutedEventHandler]{
@@ -384,7 +386,7 @@ function Open-LocalModelChatSettings {
                 'locate' { Show-LocalModelChatFile $entry.Path }
                 'remove' {
                     if (Remove-LocalModelChatLibraryModel $dialog $entry) {
-                        Refresh-ManagedModels
+                        Update-ManagedModels
                         $ui.SettingsStatus.Text = "Removed $($entry.Name) from the picker."
                     }
                 }
@@ -405,7 +407,7 @@ function Open-LocalModelChatSettings {
                 }
             }
         } catch {
-            Refresh-ManagedModels
+            Update-ManagedModels
             [void](Show-LocalModelChatDialog -Owner $dialog -Title 'Model action failed' -Message $_.Exception.Message -Kind Error)
         }
     })
@@ -419,6 +421,75 @@ function Open-LocalModelChatSettings {
             } catch { $ui.SettingsStatus.Text = $_.Exception.Message }
         })
     }
+    $ui.SettingsChooseModels.Add_Click({
+        $browse = [Windows.Forms.FolderBrowserDialog]::new()
+        $browse.Description = 'Choose the folder that contains your GGUF models'
+        $browse.SelectedPath = $state.ModelRoot
+        if ($browse.ShowDialog($dialog) -eq [Windows.Forms.DialogResult]::OK) {
+            $state.ModelRoot = $browse.SelectedPath
+            $ui.ModelsPath.Text = $state.ModelRoot
+            $ui.SettingsStatus.Text = 'Save to use the new model library.'
+        }
+    })
+    $ui.SettingsAppLog.Add_Click({
+        try {
+            $logPath = Get-LocalModelChatLogPath
+            if (-not [IO.File]::Exists($logPath)) { Write-LocalModelChatLog 'Application log opened from Settings.' }
+            Start-Process -FilePath notepad.exe -ArgumentList (ConvertTo-ProcessArgument $logPath)
+        } catch { $ui.SettingsStatus.Text = $_.Exception.Message }
+    })
+    $ui.ExportSettings.Add_Click({
+        $save = [Microsoft.Win32.SaveFileDialog]::new()
+        $save.Title = 'Back up Local Model Chat'
+        $save.Filter = 'Zip archive (*.zip)|*.zip'
+        $save.FileName = 'LocalModelChat-backup.zip'
+        if (-not $save.ShowDialog($dialog)) { return }
+        try {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [IO.Compression.ZipFile]::Open($save.FileName, [IO.Compression.ZipArchiveMode]::Create)
+            try {
+                foreach ($name in 'Settings.json', 'Chats.json') {
+                    $source = Join-Path $folder $name
+                    if ([IO.File]::Exists($source)) {
+                        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $source, $name, [IO.Compression.CompressionLevel]::Optimal)
+                    }
+                }
+            } finally { $archive.Dispose() }
+            $ui.SettingsStatus.Text = "Backup saved to $($save.FileName). API keys stay encrypted for this Windows account."
+        } catch { $ui.SettingsStatus.Text = $_.Exception.Message }
+    })
+    $ui.RestoreSettings.Add_Click({
+        $open = [Microsoft.Win32.OpenFileDialog]::new()
+        $open.Title = 'Restore Local Model Chat backup'
+        $open.Filter = 'Zip archive (*.zip)|*.zip'
+        if (-not $open.ShowDialog($dialog)) { return }
+        try {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $stage = Join-Path ([IO.Path]::GetTempPath()) ('LocalModelChatRestore-' + [guid]::NewGuid().ToString('N'))
+            [void][IO.Directory]::CreateDirectory($stage)
+            try {
+                $archive = [IO.Compression.ZipFile]::OpenRead($open.FileName)
+                try {
+                    foreach ($name in 'Settings.json', 'Chats.json') {
+                        $entry = $archive.GetEntry($name)
+                        if ($entry) { [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $stage $name), $true) }
+                    }
+                } finally { $archive.Dispose() }
+                $settingsFile = Join-Path $stage 'Settings.json'
+                if (-not [IO.File]::Exists($settingsFile)) { throw 'The backup does not contain Settings.json.' }
+                $loaded = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($settingsFile))
+                $restored = Merge-LocalModelChatSettings $script:localModelChatSettings $loaded
+                Save-LocalModelChatSettings $restored
+                $script:localModelChatSettings = $restored
+                $chats = Join-Path $stage 'Chats.json'
+                if ([IO.File]::Exists($chats)) { [IO.File]::Copy($chats, $chatHistoryPath, $true) }
+                $dialog.Close()
+                [void](Show-LocalModelChatDialog -Title 'Backup restored' -Message 'Close and reopen Local Model Chat to use the restored settings and chats.')
+            } finally {
+                [IO.Directory]::Delete($stage, $true)
+            }
+        } catch { $ui.SettingsStatus.Text = $_.Exception.Message }
+    })
     $ui.SaveSettings.Add_Click({
         try {
             $next = $script:localModelChatSettings.Clone()
@@ -470,9 +541,16 @@ function Open-LocalModelChatSettings {
             $next.DefaultBatch = Read-SettingsInteger 'DefaultBatch' 'Prompt batch size' 1 8192 -Optional
             $next.DefaultHeadroom = Read-SettingsInteger 'DefaultHeadroom' 'VRAM headroom' 0 8192 -Optional
             foreach ($name in 'AutoTitles','TokenFade','DefaultLan') { $next[$name] = [bool]$ui[$name].IsChecked }
+            $next.ModelRoot = if ($state.ModelRoot -ne $modelRoot) { $state.ModelRoot } else { $original.ModelRoot }
             Save-LocalModelChatSettings $next
+            if ($next.ModelRoot -ne $original.ModelRoot) {
+                $script:modelRoot = Resolve-LocalModelChatModelRoot
+                $script:tunedModelPath = Resolve-LocalModelChatTunedModelPath
+                $modelRoot = $script:modelRoot
+                Update-LocalModelChatLibrary
+            }
             if ('DefaultContext','DefaultThreads','DefaultBatch','DefaultHeadroom','DefaultLan' | Where-Object { $next[$_] -ne $original[$_] }) {
-                Apply-LocalModelChatLaunchDefaults
+                Set-LocalModelChatLaunchDefaults
             }
             Update-LocalModelChatChatControls
             $dialog.Close()
@@ -522,7 +600,7 @@ function Open-LocalModelChatSettings {
             } else {
                 $null = Confirm-Gguf ([string]$result[0])
                 Update-LocalModelChatLibrary
-                Refresh-ManagedModels
+                Update-ManagedModels
                 $ui.SettingsStatus.Text = "Redownloaded $($job.Entry.Name)."
             }
         } catch { if (-not $state.Closing) { $ui.SettingsStatus.Text = $_.Exception.GetBaseException().Message } }
@@ -537,13 +615,13 @@ function Open-LocalModelChatSettings {
             } else { Update-SettingsDialog }
         }
     })
-    Refresh-ManagedModels
+    Update-ManagedModels
     Update-SettingsDialog
     $poll.Start()
     try { [void]$dialog.ShowDialog() } finally { $poll.Stop() }
 }
 
-Apply-LocalModelChatLaunchDefaults
+Set-LocalModelChatLaunchDefaults
 $settingsButton = $window.FindName('LocalModelChatSettings')
 $settingsButton.Content = New-LocalModelChatIcon 'settings' 20 '#BCD2EC'
 $settingsButton.Add_Click({

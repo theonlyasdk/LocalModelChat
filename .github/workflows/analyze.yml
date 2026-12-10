@@ -6,10 +6,13 @@ on:
   pull_request:
 
 jobs:
-  analyze:
+  test-and-analyze:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Run tests
+        shell: pwsh
+        run: ./tests/Run-Tests.ps1
       - name: Analyze PowerShell
         shell: pwsh
         run: |
@@ -17,6 +20,6 @@ jobs:
             Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
             Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
           }
-          $results = Invoke-ScriptAnalyzer -Path . -Recurse -Severity Error
+          $results = Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
           $results | Format-Table -AutoSize | Out-String | Write-Host
           if ($results) { exit 1 }

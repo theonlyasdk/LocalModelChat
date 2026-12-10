@@ -6,7 +6,8 @@ function Format-DownloadSize([long]$Bytes) {
 function Get-DownloadMemoryBudget {
     $freeRam = $null
     if ($ramInfo) {
-        try { $freeRam = $ramInfo.AvailablePhysicalMemory } catch {}
+        try { $freeRam = $ramInfo.AvailablePhysicalMemory }
+        catch { Write-LocalModelChatLog "Could not read available RAM: $($_.Exception.Message)" 'Warning' }
     }
     $gpuLayers = ($numericSettings | Where-Object Name -EQ 'GpuLayers').Control.Text.Trim()
     $runtime = Resolve-LocalModelChatRuntime
@@ -21,7 +22,9 @@ function Get-DownloadMemoryBudget {
                 if ($headroom -notmatch '^\d{1,4}$' -or [int]$headroom -gt 8192) { $headroom = 1536 }
                 $freeGpu = [long][Math]::Max(0, $freeMiB - [int]$headroom) * 1MB
             }
-        } catch {}
+        } catch {
+            Write-LocalModelChatLog "Could not read free GPU memory: $($_.Exception.Message)" 'Warning'
+        }
     }
     [pscustomobject]@{ Ram = $freeRam; Gpu = $freeGpu; UseCuda = $useCuda }
 }
@@ -667,7 +670,7 @@ function Show-ModelDownloadDialog($Owner = $window) {
         }
     }
 
-    function Apply-HubSort($List, [string]$Order) {
+    function Set-HubSort($List, [string]$Order) {
         if (-not $List.ItemsSource) { return }
         $List.Tag = $Order
         $fields = switch ($Order) {
@@ -704,8 +707,8 @@ function Show-ModelDownloadDialog($Owner = $window) {
 
     $searchButton.Add_Click({ if (-not $state.Job) { Search-Hub } })
     $sizeFilter.Add_SelectionChanged({ if (-not $state.Job) { Search-Hub } })
-    $repoSort.Add_SelectionChanged({ Apply-HubSort $repositories $repoSort.SelectedItem })
-    $fileSort.Add_SelectionChanged({ Apply-HubSort $variants $fileSort.SelectedItem })
+    $repoSort.Add_SelectionChanged({ Set-HubSort $repositories $repoSort.SelectedItem })
+    $fileSort.Add_SelectionChanged({ Set-HubSort $variants $fileSort.SelectedItem })
     $repositories.Add_SelectionChanged({
         if ($state.Job -or -not $repositories.SelectedItem) { return }
         $repoId = $repositories.SelectedItem.Id
@@ -786,7 +789,7 @@ function Show-ModelDownloadDialog($Owner = $window) {
                 'search' {
                     $rows = @(foreach ($model in $output) { if ($model.id) { New-HubRepositoryRow $model } })
                     $repositories.ItemsSource = $rows
-                    Apply-HubSort $repositories $repoSort.SelectedItem
+                    Set-HubSort $repositories $repoSort.SelectedItem
                     $downloadStatus.Text = if ($rows.Count) { '' }
                         elseif ($job.Payload.Compact) { 'No matching GGUFs under 1B. Try a different name or switch to All sizes.' }
                         else { 'No public GGUF repositories found. Try a different model name or an exact repository ID.' }
@@ -798,14 +801,14 @@ function Show-ModelDownloadDialog($Owner = $window) {
                     }
                     if ($state.Direct) {
                         $repositories.ItemsSource = @((New-HubRepositoryRow $state.Repo))
-                        Apply-HubSort $repositories $repoSort.SelectedItem
+                        Set-HubSort $repositories $repoSort.SelectedItem
                         $repositories.SelectedIndex = 0
                     }
                     $filesHeading.ToolTip = $state.Repo.id
                     $files = @(Get-HubVariants $state.Repo $memoryBudget)
                     if ($files.Count) { $filesHeading.Text = "GGUF variants ($($files.Count))" }
                     $variants.ItemsSource = $files
-                    Apply-HubSort $variants $fileSort.SelectedItem
+                    Set-HubSort $variants $fileSort.SelectedItem
                     $downloadStatus.Text = if ($files.Count) { '' } else { 'No complete GGUF model files were found in this repository.' }
                 }
                 'download' {

@@ -1,37 +1,3 @@
-function New-ModelEntry([IO.FileInfo]$File) {
-    $isGemma = $File.FullName -eq $gemmaPath
-    $name = if ($isGemma) { 'Gemma 4 26B A4B / Q4_K_M' }
-        elseif ($File.BaseName -eq 'model') { $File.Directory.Name }
-        else { $File.BaseName }
-    $id = if ($isGemma) { 'gemma-4-26b-a4b' }
-        else { ($name.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-') }
-    if (-not $id) { $id = 'local-model' }
-    $context = if ($isGemma) { 32768 } else { 16384 }
-    [pscustomobject]@{
-        Path = $File.FullName
-        Name = $name
-        Id = $id
-        Context = $context
-        TunedGemma = $isGemma
-        Downloaded = $File.FullName.StartsWith((Join-Path $modelRoot 'HuggingFace\'), [StringComparison]::OrdinalIgnoreCase)
-    }
-}
-
-function Get-ModelWeightBytes([IO.FileInfo]$File) {
-    if ($File.Name -notmatch '^(.*)-00001-of-(\d{5})\.gguf$') { return $File.Length }
-    $prefix = $Matches[1]
-    $count = [int]$Matches[2]
-    if ($count -lt 1) { return $null }
-    $bytes = 0L
-    for ($shard = 1; $shard -le $count; $shard++) {
-        $name = '{0}-{1:00000}-of-{2:00000}.gguf' -f $prefix, $shard, $count
-        $part = Get-Item -LiteralPath (Join-Path $File.DirectoryName $name) -ErrorAction SilentlyContinue
-        if (-not $part -or $part.PSIsContainer -or $part.Length -lt 24) { return $null }
-        $bytes += $part.Length
-    }
-    return $bytes
-}
-
 function Get-ServerAddresses {
     foreach ($adapter in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
         if ($adapter.OperationalStatus -ne 'Up' -or $adapter.NetworkInterfaceType -eq 'Loopback') { continue }
@@ -51,40 +17,13 @@ $script:log = $null
 
 function Stop-Gemma {
     if ($script:server -and -not $script:server.HasExited) {
+        Write-LocalModelChatLog "Stopping llama-server (PID $($script:server.Id))."
         Stop-Process -InputObject $script:server -ErrorAction SilentlyContinue
     }
     $script:server = $null
     $script:ready = $false
     $script:reportedContext = $null
     $script:client = $null
-}
-
-function Confirm-Gguf([string]$Path) {
-    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
-    if ($file.PSIsContainer -or $file.Extension -ne '.gguf') { throw 'Choose a GGUF model file.' }
-    if ($file.Name -match '^(mmproj|mtp)[-.]') { throw 'Choose the main model GGUF file.' }
-    if ($file.Name -match '^(.*)-(\d{5})-of-(\d{5})\.gguf$') {
-        $prefix = $Matches[1]
-        $index = [int]$Matches[2]
-        $count = [int]$Matches[3]
-        if ($index -ne 1 -or $count -lt 1) { throw 'Choose the first shard of the GGUF model.' }
-        for ($shard = 1; $shard -le $count; $shard++) {
-            $name = '{0}-{1:00000}-of-{2:00000}.gguf' -f $prefix, $shard, $count
-            $part = Get-Item -LiteralPath (Join-Path $file.DirectoryName $name) -ErrorAction SilentlyContinue
-            if (-not $part -or $part.PSIsContainer -or $part.Length -lt 24) {
-                throw "A model shard is missing or incomplete: $name"
-            }
-        }
-    }
-    $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-    try {
-        $magic = New-Object byte[] 4
-        if ($stream.Length -lt 24 -or $stream.Read($magic, 0, 4) -ne 4 -or
-            [Text.Encoding]::ASCII.GetString($magic) -ne 'GGUF') {
-            throw 'This file is not a complete GGUF model. Check the download.'
-        }
-    } finally { $stream.Dispose() }
-    return $file
 }
 
 function Resolve-LocalModelChatRuntime([string]$Source = $script:localModelChatSettings.RuntimeSource) {
@@ -97,7 +36,7 @@ function Resolve-LocalModelChatRuntime([string]$Source = $script:localModelChatS
         $exe = Get-LocalModelChatManagedRuntime $script:localModelChatSettings.RuntimePackage
         if ($script:localModelChatSettings.RuntimePackage -eq 'cpu') { $device = 'none' }
     } else {
-        $runtimes = Get-ChildItem (Join-Path $data 'llamacpp-upstream\backends') -Recurse -Filter llama-server.exe -ErrorAction SilentlyContinue |
+        $runtimes = Get-ChildItem (Join-Path (Get-LocalModelChatDataRoot) 'llamacpp-upstream\backends') -Recurse -Filter llama-server.exe -ErrorAction SilentlyContinue |
             Sort-Object { [int]([regex]::Match($_.FullName, '\\b(\d+)\\').Groups[1].Value) } -Descending
         $exe = $runtimes | Where-Object FullName -Match '\\win-cuda-[^\\]+\\' | Select-Object -First 1
         $device = 'CUDA0'
@@ -130,9 +69,9 @@ function Start-Gemma($selection, [hashtable]$settings = @{}, [switch]$ForceStand
     $null = Confirm-Gguf $selection.Path
     $script:activeModel = $selection
     $script:activeSettings = $settings
-    $script:activeContext = $selection.Context
+    $script:activeContext = [int]$selection.Context
     $script:reportedContext = $null
-    if ($settings.ContainsKey('ContextSize')) { $script:activeContext = $settings.ContextSize }
+    if ($settings.ContainsKey('ContextSize')) { $script:activeContext = [int]$settings.ContextSize }
     $runtime = Resolve-LocalModelChatRuntime
     $exe = $runtime.Executable
     $device = $runtime.Device
@@ -194,7 +133,21 @@ function Start-Gemma($selection, [hashtable]$settings = @{}, [switch]$ForceStand
     $batch = 256
     if ($settings.ContainsKey('BatchSize')) { $batch = $settings.BatchSize }
     $microbatch = [Math]::Min(128, $batch)
+    $parallel = 1
+    if ($settings.ContainsKey('ParallelSlots')) { $parallel = [Math]::Max(1, [int]$settings.ParallelSlots) }
     $deviceArgs = if ($device) { @('--device', $device) } else { @() }
+    $mmprojArgs = if ($selection.Mmproj) { @('--mmproj', $selection.Mmproj) } else { @() }
+    $arguments = @(
+        '--model', $selection.Path, '--alias', $selection.Id
+        '--host', $bindAddress.IPAddressToString, '--port', $port, '--api-key', $script:key
+        $deviceArgs
+        '--gpu-layers', $layers
+        $gpuArgs
+        $kvArgs
+        $mmprojArgs
+        '--fit', 'on', '--fit-target', $headroom, '--ctx-size', $script:activeContext
+        '--parallel', $parallel, '--batch-size', $batch, '--ubatch-size', $microbatch, '--flash-attn', 'on', '--jinja'
+    )
     $launch = @{
         FilePath = $exe.FullName
         WorkingDirectory = $exe.DirectoryName
@@ -202,22 +155,16 @@ function Start-Gemma($selection, [hashtable]$settings = @{}, [switch]$ForceStand
         PassThru = $true
         RedirectStandardError = $script:log
         RedirectStandardOutput = Join-Path $folder "llama-$stamp.stdout.log"
-        ArgumentList = @(
-            '--model', ('"{0}"' -f $selection.Path), '--alias', $selection.Id
-            '--host', $bindAddress.IPAddressToString, '--port', $port, '--api-key', $script:key
-            $deviceArgs
-            '--gpu-layers', $layers
-            $gpuArgs
-            $kvArgs
-            '--fit', 'on', '--fit-target', $headroom, '--ctx-size', $script:activeContext
-            '--parallel', '1', '--batch-size', $batch, '--ubatch-size', $microbatch, '--flash-attn', 'on', '--jinja'
-        )
+        ArgumentList = ConvertTo-ProcessArgumentList $arguments
     }
     $script:server = Start-Process @launch
     $script:deadline = [DateTime]::UtcNow.AddMinutes(5)
+    $multimodal = if ($selection.Mmproj) { ' with vision projector' } else { '' }
+    Write-LocalModelChatLog "Started llama-server for '$($selection.Name)' on port $port ($($script:gpuProfile) mode, $parallel slot(s)$multimodal)."
 }
 
 function Test-GemmaReady {
+    if (-not $script:server) { throw 'The local llama.cpp server is not running.' }
     if ($script:server.HasExited) {
         $tail = (Get-Content -LiteralPath $script:log -Tail 4) -join [Environment]::NewLine
         throw "llama-server exited ($($script:server.ExitCode)). $tail"
@@ -232,11 +179,13 @@ function Test-GemmaReady {
                 $props = Invoke-RestMethod "$script:url/props" -Headers $script:headers -TimeoutSec 1
                 $contextSize = [long]$props.default_generation_settings.n_ctx
                 if ($contextSize -gt 0) { $script:reportedContext = $contextSize }
-            } catch {}
+            } catch {
+                Write-LocalModelChatLog "Could not read the server context size: $($_.Exception.Message)" 'Warning'
+            }
             return $true
         }
     } catch {
-        # The endpoint is unavailable during model loading.
+        Write-Verbose "llama-server is not ready yet: $($_.Exception.Message)"
     }
     return $false
 }
@@ -261,13 +210,16 @@ function Get-OpenCodeConfig {
 }
 
 function Open-GemmaCLI {
-    if (-not (Test-Path -LiteralPath $cliPath)) { throw "OpenCode CLI not found at $cliPath" }
+    if (-not $script:cliPath) { $script:cliPath = Find-OpenCodeCli }
+    if (-not $script:cliPath -or -not (Test-Path -LiteralPath $script:cliPath)) {
+        throw 'OpenCode CLI not found. Install it or set LOCALMODELCHAT_OPENCODE_CLI to its executable.'
+    }
     $previous = $env:OPENCODE_CONFIG_CONTENT
     $previousConfigHome = $env:XDG_CONFIG_HOME
     try {
         $env:XDG_CONFIG_HOME = Join-Path $folder 'Config'
         $env:OPENCODE_CONFIG_CONTENT = Get-OpenCodeConfig
-        $script:client = Start-Process -FilePath $cliPath -WorkingDirectory $workspace -PassThru -ArgumentList @(
+        $script:client = Start-Process -FilePath $script:cliPath -WorkingDirectory $workspace -PassThru -ArgumentList @(
             'mini', '--standalone', '--model', "gemma-local/$($script:activeModel.Id)"
         )
         $script:cliStarted = [DateTime]::UtcNow

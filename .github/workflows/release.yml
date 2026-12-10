@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run tests
+        shell: pwsh
+        run: ./tests/Run-Tests.ps1
+      - name: Check the version
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'.TrimStart('v')
+          . ./src/Common.ps1
+          if ($script:appVersion -ne $tag) {
+            throw "Tag $tag does not match the app version $($script:appVersion) in src/Common.ps1."
+          }
+      - name: Package
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'.TrimStart('v')
+          $stage = Join-Path $env:RUNNER_TEMP 'LocalModelChat'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item LocalModelChat.ps1, README.md, CHANGELOG.md, CONTRIBUTING.md, LICENSE -Destination $stage
+          Copy-Item src, assets -Destination $stage -Recurse
+          $zip = Join-Path $env:RUNNER_TEMP "LocalModelChat-$tag.zip"
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
+          "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: '${{ github.token }}'
+        run: gh release create '${{ github.ref_name }}' $env:ZIP --title "Local Model Chat ${{ github.ref_name }}" --generate-notes

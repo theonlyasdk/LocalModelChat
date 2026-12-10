@@ -4,20 +4,30 @@ $localModelChatProviderDetails = Import-PowerShellDataFile -LiteralPath (Join-Pa
 $script:localModelChatSettings = @{
     RuntimeSource = 'Auto'; RuntimePath = ''; RuntimeDevice = 'Auto'; RuntimePackage = 'cpu'
     ChatServer = 'Local'; ServerUrl = ''; ServerModel = ''; ServerSecret = ''
-    LastModelPath = ''; ServerModels = @()
+    LastModelPath = ''; ServerModels = @(); ModelRoot = ''; TunedModelPath = ''
     ReplyTokens = 2048; Temperature = ''; AutoTitles = $true; TokenFade = $true; ChatAutoStart = 'Ask'; SendShortcut = 'Enter'
     ThinkingRandom = $true; ThinkingPattern = 'tap'
     DefaultContext = ''; DefaultThreads = ''; DefaultBatch = ''; DefaultHeadroom = ''; DefaultLan = $false
+}
+
+function Get-LocalModelChatProviderDetails { return $localModelChatProviderDetails }
+
+function Merge-LocalModelChatSettings([hashtable]$Defaults, $Loaded) {
+    $merged = @{}
+    foreach ($name in $Defaults.Keys) { $merged[$name] = $Defaults[$name] }
+    if ($null -ne $Loaded) {
+        foreach ($name in @($Defaults.Keys)) {
+            $property = $Loaded.PSObject.Properties[$name]
+            if ($property -and $null -ne $property.Value) { $merged[$name] = $property.Value }
+        }
+    }
+    return $merged
 }
 $script:localModelChatSettingsIssue = ''
 if (Test-Path -LiteralPath $localModelChatSettingsPath -PathType Leaf) {
     try {
         $loadedSettings = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($localModelChatSettingsPath))
-        foreach ($settingName in @($script:localModelChatSettings.Keys)) {
-            if ($loadedSettings.PSObject.Properties[$settingName]) {
-                $script:localModelChatSettings[$settingName] = $loadedSettings.$settingName
-            }
-        }
+        $script:localModelChatSettings = Merge-LocalModelChatSettings $script:localModelChatSettings $loadedSettings
     } catch { $script:localModelChatSettingsIssue = 'Saved settings could not be read. Defaults are in use.' }
 }
 
